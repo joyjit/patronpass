@@ -149,6 +149,27 @@ CLICK_JS = r"""((pattern) => {
   return null;
 })(%s)"""
 
+# Tick "I agree to the Terms…" style boxes before a redeem click.
+# Inputs are often display:none with a styled box on the label; click
+# that first child rather than the hidden input so the page's own
+# handlers run (WSJ partner register, 2026-12-04).
+ACCEPT_TERMS_JS = r"""(() => {
+  const want = /agree|terms|privacy|policy|subscriber agreement/;
+  const done = [];
+  for (const i of document.querySelectorAll('input[type=checkbox]')) {
+    if (i.checked) continue;
+    const label = ((i.labels && i.labels[0] && i.labels[0].innerText)
+                   || '').toLowerCase();
+    const id = (i.id || '').toLowerCase();
+    if (!want.test(label) && !want.test(id)) continue;
+    const lab = i.labels && i.labels[0];
+    const box = lab && lab.querySelector(':scope > div');
+    (box || i).click();
+    done.push(i.id || label.slice(0, 40));
+  }
+  return done;
+})()"""
+
 
 def classify(paper: Paper, snap: dict) -> tuple[str, Optional[str]]:
     """What this page means for the renewal, and why.
@@ -317,6 +338,9 @@ def _drive(tab, paper: Paper, library_url: str, user: str, pin: str,
             if clicks >= 4:
                 break
             clicks += 1
+            accepted = tab.js(ACCEPT_TERMS_JS)
+            if accepted:
+                logger.info("accepted terms: %s", accepted)
             logger.info("clicking %r", why)
             tab.js(CLICK_JS % json.dumps(paper.redeem_buttons))
             continue

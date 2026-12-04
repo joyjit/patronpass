@@ -123,6 +123,8 @@ PAPERS: dict[str, Paper] = {p.id: p for p in (
             texts=("redemption successful",
                    "you now have full access to wsj.com",
                    "thank you for subscribing"),
+            # Logged-in redeem ends here after REGISTER (seen 2026-12-04).
+            urls=(r"//partner\.wsj\.com/.*/confirmation",),
         ),
         still_active=Signals(
             texts=("looks like you already have a subscription",),
@@ -131,7 +133,10 @@ PAPERS: dict[str, Paper] = {p.id: p for p in (
         login_needed=Signals(
             urls=(r"//sso\.accounts\.dowjones\.com/", r"//accounts\.wsj\.com/"),
         ),
-        redeem_buttons=r"^(redeem|claim|activate|submit|continue)\b",
+        # "Register" is the claim button when already signed in on
+        # partner.wsj.com/.../register (terms box must be ticked first;
+        # renewer.ACCEPT_TERMS_JS).
+        redeem_buttons=r"^(redeem|claim|activate|submit|continue|register)\b",
     ),
 )}
 

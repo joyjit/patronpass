@@ -67,6 +67,24 @@ def test_wsj_redeem_button_then_success():
                               "Redemption successful!"))[0] == "renewed"
 
 
+def test_wsj_register_page_when_already_signed_in_seen_2026_12_04():
+    # Pass expired: partner site lands on /register with the person
+    # already signed in; REGISTER claims the pass after terms are ticked.
+    p = page(
+        "https://partner.wsj.com/p/1148200010/register",
+        "Create Account I agree to the Dow Jones Terms of Use. "
+        "REGISTER Not user@example.com? Click Here to logout.",
+        ["REGISTER"],
+    )
+    assert classify(WSJ, p) == ("button", "REGISTER")
+    assert classify(WSJ, page(
+        "https://partner.wsj.com/p/1148200010/confirmation",
+        "Redemption Successful Thank you for subscribing. "
+        "You now have full access to WSJ.com",
+        ["OK, LET'S GO"],
+    ))[0] == "renewed"
+
+
 def test_success_wording_on_the_library_site_does_not_count():
     p = page("https://sfpl.org/help", "Redemption successful means ...")
     assert classify(WSJ, p) == ("wait", None)
