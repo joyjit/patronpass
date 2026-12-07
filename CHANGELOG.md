@@ -5,6 +5,14 @@ All notable changes to Newspaparr will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## PatronPass [2.0.2] - 2026-12-07
+
+### Fixed
+- WSJ renew after a pass expires: when already signed in, the partner
+  site lands on `/register` with a REGISTER button and a terms
+  checkbox. The renewer now ticks the terms box, clicks Register, and
+  treats `/confirmation` as success.
+
 ## PatronPass [2.0.1] - 2026-12-01
 
 ### Removed
