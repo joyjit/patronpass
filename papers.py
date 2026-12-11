@@ -134,8 +134,8 @@ PAPERS: dict[str, Paper] = {p.id: p for p in (
             urls=(r"//sso\.accounts\.dowjones\.com/", r"//accounts\.wsj\.com/"),
         ),
         # "Register" is the claim button when already signed in on
-        # partner.wsj.com/.../register (terms box must be ticked first;
-        # renewer.ACCEPT_TERMS_JS).
+        # partner.wsj.com/.../register (terms box must be ticked first,
+        # and optional email offers left off; renewer.ACCEPT_TERMS_JS).
         redeem_buttons=r"^(redeem|claim|activate|submit|continue|register)\b",
     ),
 )}

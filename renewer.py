@@ -149,26 +149,73 @@ CLICK_JS = r"""((pattern) => {
   return null;
 })(%s)"""
 
-# Tick "I agree to the Terms…" style boxes before a redeem click.
+# Before a redeem click: tick required agreement boxes, and leave
+# optional email sign-ups off. WSJ's register form has a marketing box
+# ("receive updates and special offers… unsubscribe at any time") next
+# to the terms box; submitting it checked signs the account up again,
+# including The 10-Point.
 # Inputs are often display:none with a styled box on the label; click
 # that first child rather than the hidden input so the page's own
 # handlers run (WSJ partner register, 2026-12-04).
 ACCEPT_TERMS_JS = r"""(() => {
-  const want = /agree|terms|privacy|policy|subscriber agreement/;
-  const done = [];
-  for (const i of document.querySelectorAll('input[type=checkbox]')) {
-    if (i.checked) continue;
-    const label = ((i.labels && i.labels[0] && i.labels[0].innerText)
-                   || '').toLowerCase();
-    const id = (i.id || '').toLowerCase();
-    if (!want.test(label) && !want.test(id)) continue;
+  const optional = /unsubscribe|newsletter|special offers|receive updates|marketing/;
+  const agreement = /agree|terms|privacy|policy|subscriber agreement/;
+  const click = (i) => {
     const lab = i.labels && i.labels[0];
     const box = lab && lab.querySelector(':scope > div');
     (box || i).click();
-    done.push(i.id || label.slice(0, 40));
+  };
+  const accepted = [];
+  const declined = [];
+  for (const i of document.querySelectorAll('input[type=checkbox]')) {
+    const label = ((i.labels && i.labels[0] && i.labels[0].innerText)
+                   || '').toLowerCase();
+    const id = (i.id || '').toLowerCase();
+    const name = (i.name || '').toLowerCase();
+    if (optional.test(label) || optional.test(id) || optional.test(name)) {
+      if (i.checked) {
+        click(i);
+        declined.push(i.id || label.slice(0, 40));
+      }
+      continue;
+    }
+    if (i.checked) continue;
+    if (!agreement.test(label) && !agreement.test(id)) continue;
+    click(i);
+    accepted.push(i.id || label.slice(0, 40));
   }
-  return done;
+  return {accepted, declined};
 })()"""
+
+# Read or restore WSJ newsletter choices. GET lists them; PATCH sets
+# the ones that changed. Run on www.wsj.com so the login cookies apply.
+WSJ_NEWSLETTER_STATE_JS = r"""(async () => {
+  try {
+    const r = await fetch('/newsletters/svc/signup/2', {
+      credentials: 'include',
+      headers: {'content-type': 'application/json; charset=UTF-8'},
+    });
+    if (!r.ok) return null;
+    const data = await r.json();
+    return {email: data.email || '', subscriptions: data.subscriptions || []};
+  } catch (e) {
+    return null;
+  }
+})()"""
+
+WSJ_NEWSLETTER_RESTORE_JS = r"""(async (payload) => {
+  try {
+    const r = await fetch('/newsletters/svc/signup/2', {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: {'content-type': 'application/json; charset=UTF-8'},
+      body: JSON.stringify(payload),
+    });
+    return r.ok;
+  } catch (e) {
+    return false;
+  }
+})(%s)"""
 
 
 def classify(paper: Paper, snap: dict) -> tuple[str, Optional[str]]:
@@ -243,10 +290,16 @@ def renew(*, paper: Paper, library_url: str, library_user: str,
                                else (None, None))
             if early is not None:
                 return early
+            # Remember newsletter choices so a redeem cannot leave the
+            # account newly signed up (WSJ turns The 10-Point back on).
+            newsletters = (_wsj_newsletter_snapshot(tab)
+                           if paper.id == "wsj" else None)
             result = _drive(tab, paper, library_url, library_user,
                             library_pass, timeout, started,
                             (paper_email, paper_password) if can_sign_in
                             else None)
+            if newsletters and result.state == State.RENEWED:
+                _wsj_newsletter_restore(tab, newsletters)
             cookies = tab.cookies()
     except browser.Busy:
         return _result(State.BUSY, "Someone is logging in with this "
@@ -338,9 +391,10 @@ def _drive(tab, paper: Paper, library_url: str, user: str, pin: str,
             if clicks >= 4:
                 break
             clicks += 1
-            accepted = tab.js(ACCEPT_TERMS_JS)
-            if accepted:
-                logger.info("accepted terms: %s", accepted)
+            accepted = tab.js(ACCEPT_TERMS_JS) or {}
+            if accepted.get("accepted") or accepted.get("declined"):
+                logger.info("terms: accepted %s, left email offers off %s",
+                            accepted.get("accepted"), accepted.get("declined"))
             logger.info("clicking %r", why)
             tab.js(CLICK_JS % json.dumps(paper.redeem_buttons))
             continue
@@ -494,6 +548,68 @@ def _precheck_nyt(tab, *, started: datetime):
 
 _WSJ_SUBSCRIPTIONS = "https://customercenter.wsj.com/api/mh/subscriptions"
 _EASTERN = "America/New_York"   # WSJ's dates are its own (New York) days
+
+
+def _wsj_newsletter_snapshot(tab) -> Optional[dict]:
+    """Current WSJ newsletter choices, or None if they can't be read."""
+    try:
+        return _wsj_newsletter_read(tab)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("WSJ newsletter snapshot failed: %s", e)
+    return None
+
+
+def newsletter_changes_to_restore(before: dict, after: dict) -> dict:
+    """Newsletter ids whose on/off state changed, mapped to the earlier state."""
+    prev = {str(s.get("id")): bool(s.get("opt_in"))
+            for s in before.get("subscriptions") or []
+            if s.get("id") is not None}
+    changed = {}
+    for s in after.get("subscriptions") or []:
+        if s.get("id") is None:
+            continue
+        sid = str(s.get("id"))
+        if sid in prev and bool(s.get("opt_in")) != prev[sid]:
+            changed[sid] = prev[sid]
+    return changed
+
+
+def _wsj_newsletter_read(tab) -> Optional[dict]:
+    tab.go("https://www.wsj.com/")
+    for _ in range(8):
+        time.sleep(1.5)
+        data = tab.js(WSJ_NEWSLETTER_STATE_JS)
+        if isinstance(data, dict) and data.get("subscriptions") is not None:
+            return data
+    return None
+
+
+def _wsj_newsletter_restore(tab, before: dict) -> None:
+    """Put newsletter choices back to how they were before this redeem."""
+    try:
+        # WSJ can apply the new sign-up a little after the claim finishes.
+        time.sleep(12)
+        changed = {}
+        after = None
+        for attempt in range(2):
+            after = _wsj_newsletter_read(tab)
+            if after is None:
+                return
+            changed = newsletter_changes_to_restore(before, after)
+            if changed or attempt:
+                break
+            time.sleep(6)
+        if not changed or after is None:
+            return
+        payload = json.dumps({
+            "email": after.get("email") or before.get("email") or "",
+            "subscription": changed,
+        })
+        ok = tab.js(WSJ_NEWSLETTER_RESTORE_JS.replace("%s", payload, 1))
+        logger.info("restored WSJ newsletter choices %s (%s)",
+                    sorted(changed), "ok" if ok else "not saved")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("WSJ newsletter restore failed: %s", e)
 
 
 def wsj_pass_end_date(tab) -> Optional[date]:
